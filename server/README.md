@@ -8,7 +8,14 @@ Wakes are only sent for messages your phone will show a notification for. These 
 - Messages in archived chats while "Keep chats archived" is on, except mentions and replies to you.
 - Status updates, edits, deletions, reactions to other people's messages, removed reactions, and protocol-only messages.
 
-Calls always wake the phone.
+Message wakes wait one second before being sent. If one of your other linked devices reads the message in that time, the wake is suppressed. Calls always wake the phone immediately.
+
+This suppression is best-effort, and the wake is still sent when:
+
+- The read receipt is disabled, delayed, or arrives after the one-second delay.
+- The read receipt arrives before the server has processed the message.
+
+The receipt shows that a linked device read the message, not specifically WhatsApp Web.
 
 The user session is stored in `/data/session.db`.
 SQLite stores WhatsApp linked-device/cryptographic state, the push subscription, the VAPID key pair used to sign wakes, and the mute/archive settings used to filter wakes. No chat history is saved.

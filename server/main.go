@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/mdp/qrterminal/v3"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
@@ -36,6 +38,7 @@ const (
 	wakePayload        = "wake"
 	wakeTTLSeconds     = 60
 	wakeRecordSize     = 128 // default padding is 4096 bytes
+	messageReadDelay   = time.Second
 )
 
 type config struct {
@@ -153,6 +156,53 @@ func run() error {
 		}
 		return sendWake(ctx, httpClient, cfg.token, subs.vapidPriv, subs.vapidPub, sub, kind)
 	})
+	type messageWakeKey struct {
+		chat   types.JID
+		id     types.MessageID
+		sender types.JID
+	}
+	var pendingMu sync.Mutex
+	pendingMessages := make(map[messageWakeKey]struct{})
+	queueMessageWake := func(info types.MessageInfo, receivedAt time.Time) {
+		if ctx.Err() != nil {
+			return
+		}
+		key := messageWakeKey{chat: info.Chat.ToNonAD(), id: info.ID}
+		if info.IsGroup {
+			key.sender = info.Sender.ToNonAD()
+		}
+		matchable := key.id != "" && !info.Chat.IsEmpty()
+		if matchable {
+			pendingMu.Lock()
+			if _, exists := pendingMessages[key]; exists {
+				pendingMu.Unlock()
+				return
+			}
+			pendingMessages[key] = struct{}{}
+			pendingMu.Unlock()
+		}
+		go func() {
+			timer := time.NewTimer(time.Until(receivedAt.Add(messageReadDelay)))
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+			if matchable {
+				pendingMu.Lock()
+				_, pending := pendingMessages[key]
+				delete(pendingMessages, key)
+				pendingMu.Unlock()
+				if !pending {
+					return
+				}
+			}
+			if ctx.Err() == nil {
+				wake.message(ctx)
+			}
+		}()
+	}
 
 	client := whatsmeow.NewClient(device, waLog.Stdout("whatsmeow", "INFO", false))
 	client.EnableAutoReconnect = true
@@ -162,6 +212,7 @@ func run() error {
 		return fmt.Errorf("initialize settings: %w", err)
 	}
 	client.AddEventHandler(func(evt any) {
+		receivedAt := time.Now()
 		notify.handleEvent(ctx, evt)
 		switch e := evt.(type) {
 		case *events.Message:
@@ -170,11 +221,23 @@ func run() error {
 				log.Printf("Link preview request from %s", e.Info.Sender)
 				wake.message(ctx)
 			} else if !e.Info.IsFromMe && e.SourceWebMsg == nil && notify.shouldWakeMessage(ctx, e) {
-				wake.message(ctx)
+				queueMessageWake(e.Info, receivedAt)
 			}
 		case *events.UndecryptableMessage:
 			if !e.Info.IsFromMe && notify.shouldWakeUndecryptable(ctx, e) {
-				wake.message(ctx)
+				queueMessageWake(e.Info, receivedAt)
+			}
+		case *events.Receipt:
+			if e.Type == types.ReceiptTypeReadSelf {
+				pendingMu.Lock()
+				for _, id := range e.MessageIDs {
+					key := messageWakeKey{chat: e.Chat.ToNonAD(), id: id}
+					if e.IsGroup {
+						key.sender = e.MessageSender.ToNonAD()
+					}
+					delete(pendingMessages, key)
+				}
+				pendingMu.Unlock()
 			}
 		case *events.CallOffer, *events.CallOfferNotice:
 			wake.call(ctx)
