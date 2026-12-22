@@ -41,6 +41,8 @@ const (
 	messageReadDelay   = time.Second
 )
 
+const presenceRefreshInterval = 12 * time.Hour
+
 type config struct {
 	dataDir       string
 	token         string
@@ -239,12 +241,15 @@ func run() error {
 				}
 				pendingMu.Unlock()
 			}
+		case *events.Connected:
+			go sendAvailablePresence(ctx, client)
 		case *events.CallOffer, *events.CallOfferNotice:
 			wake.call(ctx)
 		case *events.LoggedOut:
 			log.Print("Linked device logged out; remove session.db to pair again")
 		}
 	})
+	go refreshPresence(ctx, client)
 
 	if device.ID == nil {
 		if err := pair(ctx, client); err != nil {
@@ -259,16 +264,41 @@ func run() error {
 	return nil
 }
 
+func sendAvailablePresence(ctx context.Context, client *whatsmeow.Client) {
+	if err := client.SendPresence(ctx, types.PresenceAvailable); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("Failed to mark WhatsApp presence available: %v", err)
+		}
+		return
+	}
+	log.Print("Marked WhatsApp presence available")
+}
+
+func refreshPresence(ctx context.Context, client *whatsmeow.Client) {
+	ticker := time.NewTicker(presenceRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if client.IsLoggedIn() {
+				sendAvailablePresence(ctx, client)
+			}
+		}
+	}
+}
+
 // printPairing shows how to pair the app. A generated token is shown at every start, as it cannot be looked up elsewhere.
 func printPairing(publicURL, token string) {
 	if publicURL == "" {
-		log.Printf("No subscription yet. In the app, enter your server URL ending in %s and token %s", subscriptionPath, token)
-		log.Print("Set PUBLIC_URL to also show a QR code for pairing")
+		log.Printf("Pair the app by entering your server URL ending in %s and token %s", subscriptionPath, token)
+		log.Print("Set PUBLIC_URL to show a pairing QR code")
 		return
 	}
 	endpoint := publicURL + subscriptionPath
 	link := "wa-up://pair?" + url.Values{"url": {endpoint}, "token": {token}}.Encode()
-	log.Printf("No subscription yet. Scan this QR code with your phone's camera, or enter in the app:\n%sServer URL: %s\nToken: %s", qrText(link), endpoint, token)
+	log.Printf("Pair the app by scanning this QR code with your phone's camera, or enter these details in the app:\nServer URL: %s\nToken: %s\n%s", endpoint, token, qrText(link))
 }
 
 // qrText renders a QR code as text so it is logged in one write; other output cannot split it.
