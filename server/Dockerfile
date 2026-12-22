@@ -2,7 +2,7 @@ FROM golang:1.27.4-alpine3.24 AS build
 RUN apk add --no-cache gcc musl-dev ca-certificates
 WORKDIR /src
 COPY go.* ./
-RUN go mod download
+RUN go mod download all
 COPY *.go ./
 RUN CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath \
     -ldflags='-s -w -linkmode external -extldflags "-static"' \
