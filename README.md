@@ -28,9 +28,9 @@ The app uploads its push subscription to the server, and again whenever the endp
 To wake WhatsApp, the app sends this explicit broadcast intent:
 
 ```text
-action:   com.facebook.rti.fbns.intent.RECEIVE
+action:    com.facebook.rti.fbns.intent.RECEIVE
 component: com.whatsapp/com.whatsapp.infra.push.WAFbnsPreloadReceiver
-category: com.whatsapp
+category:  com.whatsapp
 flag:     FLAG_INCLUDE_STOPPED_PACKAGES
 ```
 

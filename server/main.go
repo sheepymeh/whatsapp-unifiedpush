@@ -41,7 +41,7 @@ const (
 	messageReadDelay   = time.Second
 )
 
-const presenceRefreshInterval = 12 * time.Hour
+const presenceRefreshInterval = 24 * time.Hour
 
 type config struct {
 	dataDir       string
@@ -242,7 +242,7 @@ func run() error {
 				pendingMu.Unlock()
 			}
 		case *events.Connected:
-			go sendAvailablePresence(ctx, client)
+			go sendPresencePulse(ctx, client)
 		case *events.CallOffer, *events.CallOfferNotice:
 			wake.call(ctx)
 		case *events.LoggedOut:
@@ -264,7 +264,7 @@ func run() error {
 	return nil
 }
 
-func sendAvailablePresence(ctx context.Context, client *whatsmeow.Client) {
+func sendPresencePulse(ctx context.Context, client *whatsmeow.Client) {
 	if err := client.SendPresence(ctx, types.PresenceAvailable); err != nil {
 		if ctx.Err() == nil {
 			log.Printf("Failed to mark WhatsApp presence available: %v", err)
@@ -283,7 +283,7 @@ func refreshPresence(ctx context.Context, client *whatsmeow.Client) {
 			return
 		case <-ticker.C:
 			if client.IsLoggedIn() {
-				sendAvailablePresence(ctx, client)
+				sendPresencePulse(ctx, client)
 			}
 		}
 	}
