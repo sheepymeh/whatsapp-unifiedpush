@@ -271,7 +271,13 @@ func sendPresencePulse(ctx context.Context, client *whatsmeow.Client) {
 		}
 		return
 	}
-	log.Print("Marked WhatsApp presence available")
+	if err := client.SendPresence(ctx, types.PresenceUnavailable); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("Failed to mark WhatsApp presence unavailable after refresh: %v", err)
+		}
+		return
+	}
+	log.Print("Refreshed WhatsApp session activity; presence set to unavailable")
 }
 
 func refreshPresence(ctx context.Context, client *whatsmeow.Client) {
